@@ -43,6 +43,10 @@ where
     F: Fn(Option<Q>) -> Result<T> + Unpin + Send,
     V: QueryVariables + Serialize + Unpin + Send + 'static,
 {
+    anyhow::ensure!(
+        !warp_core::execution_mode::is_offline_desktop(),
+        "Cloud subscriptions are offline"
+    );
     // TODO: eventually, we might want to explore re-using the client. But for now,
     // we only have one subscription so let's just create a new one (we have to
     // anyways for retry logic).

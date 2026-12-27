@@ -186,6 +186,9 @@ impl AuthManager {
         enforce_state_validation: bool,
         ctx: &mut ModelContext<Self>,
     ) {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return;
+        }
         let AuthRedirectPayload {
             refresh_token,
             user_uid,
@@ -670,6 +673,9 @@ impl AuthManager {
         referral_code: Option<String>,
         ctx: &mut ModelContext<Self>,
     ) {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return;
+        }
         let anonymous_user_type = AnonymousUserType::NativeClientAnonymousUserFeatureGated;
 
         let auth_client = self.auth_client.clone();
@@ -733,6 +739,9 @@ impl AuthManager {
         auth_view_variant: AuthViewVariant,
         ctx: &mut ModelContext<Self>,
     ) {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return;
+        }
         if self.auth_state.is_anonymous_or_logged_out() {
             send_telemetry_from_ctx!(
                 TelemetryEvent::AnonymousUserAttemptLoginGatedFeature { feature },

@@ -473,6 +473,8 @@ fn enabled_features() -> HashSet<FeatureFlag> {
         FeatureFlag::VerticalTabsSummaryMode,
         #[cfg(feature = "tab_configs")]
         FeatureFlag::TabConfigs,
+        #[cfg(feature = "remote_workspace")]
+        FeatureFlag::RemoteWorkspace,
         #[cfg(feature = "grouped_tabs")]
         FeatureFlag::GroupedTabs,
         #[cfg(feature = "pinned_tabs")]
@@ -560,6 +562,27 @@ fn enabled_features() -> HashSet<FeatureFlag> {
     ]);
 
     flags
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn configure_offline_desktop() {
+    FeatureFlag::SkipFirebaseAnonymousUser.set_enabled(true);
+    for flag in [
+        FeatureFlag::ForceLogin,
+        FeatureFlag::AgentOnboarding,
+        FeatureFlag::Autoupdate,
+        FeatureFlag::Changelog,
+        FeatureFlag::CrashReporting,
+        FeatureFlag::CloudMode,
+        FeatureFlag::AgentViewConversationListView,
+        FeatureFlag::AgentManagementView,
+        FeatureFlag::CreatingSharedSessions,
+        FeatureFlag::ViewingSharedSessions,
+        FeatureFlag::GlobalAIAnalyticsCollection,
+        FeatureFlag::GlobalAIAnalyticsBanner,
+    ] {
+        flag.set_enabled(false);
+    }
 }
 
 #[cfg(test)]

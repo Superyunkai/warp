@@ -1422,6 +1422,7 @@ pub enum ContextMenuAction {
     /// the AI assistant panel otherwise.
     AskAI(AskAISource),
     OpenWorkflowModal,
+    SaveQuickCommand,
     CopyAIDebuggingLink {
         conversation_token: ServerConversationToken,
         request_id: Option<ServerOutputId>,
@@ -1556,6 +1557,7 @@ impl fmt::Debug for ContextMenuAction {
             EditCLIAgentToolbar => f.write_str("EditCLIAgentToolbar"),
             AskAI(_) => f.write_str("AskAIAssistant"),
             OpenWorkflowModal => f.write_str("OpenWorkflowModal"),
+            SaveQuickCommand => f.write_str("SaveQuickCommand"),
             OpenShareSessionModal => f.write_str("OpenShareSessionModal"),
             CopyBlockFilteredOutputs => f.write_str("CopyBlockFilteredOutput"),
             StopSharing => f.write_str("StopSharing"),
@@ -17870,6 +17872,15 @@ impl TerminalView {
                     ));
                 }
 
+                if cfg!(not(target_family = "wasm")) && FeatureFlag::RemoteWorkspace.is_enabled() {
+                    items.push(
+                        MenuItemFields::new("Save as quick command")
+                            .with_on_select_action(TerminalAction::ContextMenu(
+                                ContextMenuAction::SaveQuickCommand,
+                            ))
+                            .into_item(),
+                    );
+                }
                 if WarpDriveSettings::is_warp_drive_enabled(ctx) {
                     items.push(MenuItem::Separator);
                     items.push(
@@ -18619,6 +18630,11 @@ impl TerminalView {
         );
 
         send_telemetry_from_ctx!(TelemetryEvent::OpenInputContextMenu, ctx);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn selected_commands(&mut self, ctx: &mut ViewContext<Self>) -> String {
+        self.selected_block_contents_as_string(BlockEntity::Command, " &&\n", ctx)
     }
 
     fn open_workflow_modal(&mut self, ctx: &mut ViewContext<Self>) {
@@ -26058,6 +26074,9 @@ impl TerminalView {
                 }
 
                 self.ask_ai(ask_source, ctx);
+            }
+            SaveQuickCommand => {
+                ctx.dispatch_typed_action_deferred(WorkspaceAction::SaveQuickCommand)
             }
             OpenWorkflowModal => self.open_workflow_modal(ctx),
             OpenShareSessionModal => self.open_share_session_modal(source, ctx),

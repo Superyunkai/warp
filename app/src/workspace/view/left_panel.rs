@@ -253,6 +253,15 @@ impl LeftPanelView {
         view: ToolPanelView,
         availability: ToolPanelAvailability,
     ) -> Box<dyn Element> {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return warpui::elements::Text::new(
+                "Cloud features are unavailable offline",
+                appearance.ui_font_family(),
+                appearance.ui_font_size(),
+            )
+            .with_color(appearance.theme().active_ui_text_color().into())
+            .finish();
+        }
         let (title, description) = match (view, availability) {
             (ToolPanelView::WarpDrive, ToolPanelAvailability::RequiresAccount) => (
                 "Sign in to access Warp Drive",

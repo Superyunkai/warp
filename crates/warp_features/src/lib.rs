@@ -825,6 +825,9 @@ pub enum FeatureFlag {
     /// Enables tab configs — user-definable TOML templates for launching custom tab layouts.
     TabConfigs,
 
+    /// Local SSH and SFTP session picker.
+    RemoteWorkspace,
+
     /// Enables Warp local control through the standalone warpctrl CLI.
     WarpControlCli,
 

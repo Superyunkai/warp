@@ -304,6 +304,7 @@ winit = { workspace = true }
 wgpu.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+warp_sftp = { path = "../crates/warp_sftp" }
 app-installation-detection.workspace = true
 async-io.workspace = true
 axum.workspace = true
@@ -1024,6 +1025,7 @@ hoa_code_review = []
 vertical_tabs = []
 vertical_tabs_summary_mode = []
 tab_configs = []
+remote_workspace = []
 grouped_tabs = []
 pinned_tabs = []
 warp_control_cli = []

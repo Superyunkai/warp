@@ -1,0 +1,8 @@
+# Separate commands with --- and save to refresh Warp's local workflows.
+name: Show disk usage
+command: df -h
+tags: [remote]
+---
+name: Show current directory
+command: pwd
+tags: [remote]

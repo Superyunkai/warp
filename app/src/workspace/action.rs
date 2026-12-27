@@ -244,6 +244,9 @@ pub enum WorkspaceAction {
     /// Unpins the active tab's group.
     UnpinActiveTabGroup,
     AddDefaultTab,
+    EditQuickCommands,
+    ToggleRemoteWorkspace,
+    SaveQuickCommand,
     AddTerminalTab {
         hide_homepage: bool,
     },
@@ -982,6 +985,9 @@ impl WorkspaceAction {
             | ToggleTabColor { .. }
             | ToggleTabGroupColor { .. }
             | AddDefaultTab
+            | EditQuickCommands
+            | ToggleRemoteWorkspace
+            | SaveQuickCommand
             | AddTerminalTab { .. }
             | AddTabWithShell { .. }
             | AddGetStartedTab

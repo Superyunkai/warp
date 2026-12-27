@@ -1442,11 +1442,34 @@ impl SettingsView {
             );
         }
 
+        if warp_core::execution_mode::is_offline_desktop() {
+            settings_pages.retain(|page| {
+                !matches!(
+                    page.section,
+                    SettingsSection::Account
+                        | SettingsSection::Teams
+                        | SettingsSection::BillingAndUsage
+                        | SettingsSection::SharedBlocks
+                        | SettingsSection::WarpDrive
+                        | SettingsSection::WarpAgent
+                        | SettingsSection::WarpCloudAgentAPIKeys
+                        | SettingsSection::CloudEnvironments
+                        | SettingsSection::AgentProfiles
+                        | SettingsSection::Knowledge
+                        | SettingsSection::CodeIndexing
+                )
+            });
+        }
         let initial_page = match page {
             Some(SettingsSection::Scripting) if !FeatureFlag::WarpControlCli.is_enabled() => {
                 SettingsSection::Account
             }
             other => other.unwrap_or_default(),
+        };
+        let initial_page = if settings_pages.iter().any(|p| p.section == initial_page) {
+            initial_page
+        } else {
+            SettingsSection::Appearance
         };
 
         // Auto-expand the umbrella if the initial page is one of its subpages.

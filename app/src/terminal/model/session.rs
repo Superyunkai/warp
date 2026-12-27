@@ -995,6 +995,14 @@ impl Session {
         self.info.hostname.as_str()
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn ssh_control_socket(&self) -> Option<&std::path::Path> {
+        match &self.info.is_ssh_wrapper_session {
+            IsSSHWrapperSession::Yes { socket_path, .. } => Some(socket_path),
+            IsSSHWrapperSession::No => None,
+        }
+    }
+
     pub fn session_type(&self) -> SessionType {
         self.session_type.lock().clone()
     }

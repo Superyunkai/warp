@@ -118,6 +118,9 @@ impl AuthState {
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub fn initialize(ctx: &AppContext) -> Self {
         let state = Self::new(ctx);
+        if warp_core::execution_mode::is_offline_desktop() {
+            return state;
+        }
 
         if Self::should_use_test_user() {
             state.set_user(Some(User::test()));
@@ -193,6 +196,9 @@ impl AuthState {
 
     /// Determines the appropriate persistence action based on the current auth state.
     pub fn persist_action(&self) -> PersistAction {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return PersistAction::DoNothing;
+        }
         let user = self.user.read().clone();
         let credentials = self.credentials.read().clone();
 

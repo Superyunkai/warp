@@ -1,0 +1,48 @@
+name: Windows Remote Workspace
+
+on:
+  push:
+    branches: [feature/remote-workspace]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+      CARGO_BUILD_JOBS: '3'
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Install Protocol Buffers compiler
+        run: choco install protoc -y --no-progress
+      - name: Test local library and offline networking
+        run: cargo test --locked --release -p warp_sftp -p http_client --lib --test offline
+      - name: Build Windows x64 desktop
+        run: cargo build --locked --release -p warp --bin warp-oss --features remote_workspace,release_bundle
+      - name: Assemble portable directory
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'Warp-Remote-Workspace'
+          New-Item -Type Directory -Path "$dest\x64" -Force | Out-Null
+          Copy-Item target\release\warp-oss.exe, LICENSE-AGPL, LICENSE-MIT $dest
+          Copy-Item app\assets\windows\x64\*.dll $dest
+          Copy-Item app\assets\windows\x64\OpenConsole.exe "$dest\x64"
+          $env:SETTINGS_SCHEMA_EXECUTABLE = "$dest\warp-oss.exe"
+          ./script/windows/prepare_bundled_resources.ps1 -DestinationDir "$dest\resources"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Warp-Remote-Workspace-Windows-x64
+          path: ${{ runner.temp }}/Warp-Remote-Workspace/
+          if-no-files-found: error

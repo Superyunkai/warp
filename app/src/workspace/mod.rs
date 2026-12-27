@@ -16,6 +16,7 @@ mod lightbox_view;
 mod native_modal;
 mod one_time_modal_model;
 mod registry;
+mod remote_hosts;
 pub mod rewind_confirmation_dialog;
 pub mod sync_inputs;
 pub mod tab_group;
@@ -762,6 +763,15 @@ pub fn init(app: &mut AppContext) {
             FeatureFlag::AgentView.is_enabled() && FeatureFlag::CloudMode.is_enabled()
         }),
         EditableBinding::new(
+            "workspace:toggle_remote_workspace",
+            BindingDescription::new("Toggle Remote Workspace"),
+            WorkspaceAction::ToggleRemoteWorkspace,
+        )
+        .with_context_predicate(id!("Workspace"))
+        .with_enabled(|| {
+            cfg!(not(target_family = "wasm")) && FeatureFlag::RemoteWorkspace.is_enabled()
+        }),
+        EditableBinding::new(
             "workspace:toggle_left_panel",
             BindingDescription::new("Open Left Panel"),
             WorkspaceAction::ToggleLeftPanel,
@@ -1234,6 +1244,7 @@ pub fn init(app: &mut AppContext) {
         "Log out",
         WorkspaceAction::LogOut,
     )
+    .with_enabled(|| !warp_core::execution_mode::is_offline_desktop())
     .with_group(bindings::BindingGroup::Settings.as_str())
     .with_context_predicate(id!("Workspace") & !id!("IsAnonymousUser"))]);
 
@@ -1555,6 +1566,7 @@ fn add_open_setting_pages_as_editable_binding(app: &mut AppContext) {
             "Open Settings: Account",
             WorkspaceAction::ShowSettingsPage(SettingsSection::Account),
         )
+        .with_enabled(|| !warp_core::execution_mode::is_offline_desktop())
         .with_context_predicate(id!("Workspace"))
         .with_group(bindings::BindingGroup::Settings.as_str())
         .with_custom_action(CustomAction::ShowAccount),
@@ -1640,6 +1652,7 @@ fn add_open_setting_pages_as_editable_binding(app: &mut AppContext) {
             BindingDescription::new("Open Settings: Billing and usage"),
             WorkspaceAction::ShowSettingsPage(SettingsSection::BillingAndUsage),
         )
+        .with_enabled(|| !warp_core::execution_mode::is_offline_desktop())
         .with_group(bindings::BindingGroup::Settings.as_str())
         .with_context_predicate(id!("Workspace")),
         EditableBinding::new(

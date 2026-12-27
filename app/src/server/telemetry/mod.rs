@@ -94,6 +94,9 @@ impl TelemetryApi {
     // Returns the number of events that were flushed.
     pub async fn flush_events(&self, settings_snapshot: PrivacySettingsSnapshot) -> Result<usize> {
         let events = warpui::telemetry::flush_events();
+        if warp_core::execution_mode::is_offline_desktop() {
+            return Ok(0);
+        }
         let event_count = events.len();
 
         #[cfg(not(target_family = "wasm"))]
@@ -122,6 +125,9 @@ impl TelemetryApi {
         path: &Path,
         settings_snapshot: PrivacySettingsSnapshot,
     ) -> Result<()> {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return Ok(());
+        }
         if path.exists() {
             let file = File::open(path)?;
             let events: Vec<RudderBatchMessage> = serde_json::from_reader(file)?;
@@ -150,6 +156,9 @@ impl TelemetryApi {
         max_event_count: usize,
         settings_snapshot: PrivacySettingsSnapshot,
     ) -> Result<()> {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return Ok(());
+        }
         self.flush_and_persist_events_at_path(
             max_event_count,
             settings_snapshot,
@@ -219,6 +228,9 @@ impl TelemetryApi {
         event: impl warp_core::telemetry::TelemetryEvent,
         settings_snapshot: PrivacySettingsSnapshot,
     ) -> Result<()> {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return Ok(());
+        }
         let event = warpui::telemetry::create_event(
             user_id.map(|uid| uid.as_string()),
             anonymous_id,

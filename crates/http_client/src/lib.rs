@@ -194,6 +194,15 @@ impl Client {
     }
 
     pub fn from_client_builder(client_builder: reqwest::ClientBuilder) -> reqwest::Result<Self> {
+        #[cfg(not(target_family = "wasm"))]
+        let client_builder = if execution_mode::is_offline_desktop() {
+            // Reject before DNS or socket creation, including redirects and SSE reconnects.
+            client_builder.connector_layer(tower::filter::FilterLayer::new(|_| {
+                Err::<_, tower::BoxError>("Desktop HTTP is offline".into())
+            }))
+        } else {
+            client_builder
+        };
         client_builder.build().map(|client| Self {
             wrapped: client,
             include_warp_headers: true,

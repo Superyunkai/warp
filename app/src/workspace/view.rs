@@ -15,6 +15,8 @@ pub(crate) mod left_panel;
 pub(crate) mod onboarding;
 pub(crate) mod openwarp_launch_modal;
 pub(crate) mod orchestration_launch_modal;
+#[cfg(not(target_family = "wasm"))]
+mod remote;
 pub(crate) mod right_panel;
 mod startup_directory;
 mod tab_grouping;
@@ -170,6 +172,7 @@ use super::hoa_onboarding::{
 use super::lightbox_view::{LightboxParams, LightboxView, LightboxViewEvent};
 use super::native_modal::{NativeModal, NativeModalEvent};
 use super::one_time_modal_model::OneTimeModalEvent;
+use super::remote_hosts::{self, Host as RemoteHost, Protocol as RemoteProtocol};
 use super::rewind_confirmation_dialog::{
     RewindConfirmationDialog, RewindConfirmationEvent, RewindDialogSource,
 };
@@ -294,7 +297,9 @@ use crate::editor::{
 };
 use crate::env_vars::manager::{EnvVarCollectionManager, EnvVarCollectionSource};
 use crate::experiments::{BlockOnboarding, Experiment};
-use crate::launch_configs::launch_config::WindowTemplate;
+use crate::launch_configs::launch_config::{
+    CommandTemplate, PaneMode, PaneTemplateType, WindowTemplate,
+};
 use crate::launch_configs::save_modal::{LaunchConfigModalEvent, LaunchConfigSaveModal};
 use crate::menu::{
     Event as MenuEvent, MENU_VERTICAL_PADDING, Menu, MenuItem, MenuItemFields, MenuSelectionSource,
@@ -895,7 +900,21 @@ type WorkspaceMenuHandles = (
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum NewSessionSidecarSelection {
-    OpenWorktreeRepo { repo_path: String },
+    OpenWorktreeRepo {
+        repo_path: String,
+    },
+    Connect {
+        host: RemoteHost,
+        protocol: RemoteProtocol,
+    },
+    #[cfg(feature = "local_fs")]
+    EditSshConfig(PathBuf),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionPicker {
+    Worktree,
+    Remote(RemoteProtocol),
 }
 
 #[derive(Debug, Default)]
@@ -1225,7 +1244,12 @@ pub struct Workspace {
     /// parent item, following the model picker sidecar pattern.
     new_session_sidecar_menu: ViewHandle<Menu<NewSessionSidecarSelection>>,
     show_new_session_sidecar: bool,
-    worktree_sidecar_active: bool,
+    session_picker: Option<SessionPicker>,
+    #[cfg(not(target_family = "wasm"))]
+    remote_panel: Option<ViewHandle<remote::Panel>>,
+    #[cfg(not(target_family = "wasm"))]
+    remote_open: bool,
+    remote_hosts: Option<Result<Vec<RemoteHost>, std::io::ErrorKind>>,
     worktree_sidecar_search_editor: ViewHandle<EditorView>,
     worktree_sidecar_search_query: String,
     new_session_sidecar_add_repo_mouse_state: MouseStateHandle,
@@ -1279,7 +1303,7 @@ impl Workspace {
     /// Clears the worktree sidecar state and hides the sidecar.
     fn clear_worktree_sidecar_state(&mut self, ctx: &mut ViewContext<Self>) {
         self.show_new_session_sidecar = false;
-        self.worktree_sidecar_active = false;
+        self.session_picker = None;
         self.worktree_sidecar_search_query.clear();
         self.worktree_sidecar_search_editor
             .update(ctx, |editor, ctx| {
@@ -3587,7 +3611,12 @@ impl Workspace {
             is_tab_drag_preview: false,
             new_session_sidecar_menu,
             show_new_session_sidecar: false,
-            worktree_sidecar_active: false,
+            session_picker: None,
+            #[cfg(not(target_family = "wasm"))]
+            remote_panel: None,
+            #[cfg(not(target_family = "wasm"))]
+            remote_open: false,
+            remote_hosts: None,
             worktree_sidecar_search_editor: Self::build_worktree_sidecar_search_input(ctx),
             worktree_sidecar_search_query: String::new(),
             new_session_sidecar_add_repo_mouse_state: Default::default(),
@@ -3609,6 +3638,10 @@ impl Workspace {
         // any) read from `GlobalResourceHandles`. Subsequent updates are
         // pushed by `subscribe_to_settings_errors` and `dismiss_workspace_banner`.
         ws.sync_settings_error_state_into_settings_pane(ctx);
+        #[cfg(not(target_family = "wasm"))]
+        if FeatureFlag::RemoteWorkspace.is_enabled() {
+            ws.restore_remote_panel(ctx);
+        }
 
         let weak_handle = ctx.handle();
         WorkspaceRegistry::handle(ctx).update(ctx, |registry, _| {
@@ -6791,6 +6824,9 @@ impl Workspace {
                 );
             }
             LeftPanelEvent::SignInRequested => {
+                if warp_core::execution_mode::is_offline_desktop() {
+                    return;
+                }
                 self.open_require_login_modal(AuthViewVariant::RequireLoginCloseable, ctx);
                 self.require_login_modal.update(ctx, |modal, ctx| {
                     modal.start_sign_in(ctx);
@@ -7035,6 +7071,41 @@ impl Workspace {
             }
         }
 
+        if cfg!(all(feature = "local_fs", feature = "local_tty"))
+            && FeatureFlag::RemoteWorkspace.is_enabled()
+        {
+            menu_items.push(
+                MenuItemFields::new("Remote Workspace")
+                    .with_icon(icons::Icon::Folder)
+                    .with_on_select_action(WorkspaceAction::ToggleRemoteWorkspace)
+                    .into_item(),
+            );
+            for label in ["SSH Hosts", "SFTP"] {
+                menu_items.push(
+                    MenuItemFields::new_submenu(label)
+                        .with_icon(icons::Icon::Terminal)
+                        .into_item(),
+                );
+            }
+            menu_items.push(
+                MenuItemFields::new("Quick Commands")
+                    .with_on_select_action(WorkspaceAction::ShowCommandSearch(
+                        CommandSearchOptions {
+                            filter: Some(QueryFilter::Workflows),
+                            init_content: InitContent::Custom(String::new()),
+                        },
+                    ))
+                    .with_icon(icons::Icon::Terminal)
+                    .into_item(),
+            );
+            menu_items.push(
+                MenuItemFields::new("Edit Quick Commands")
+                    .with_on_select_action(WorkspaceAction::EditQuickCommands)
+                    .with_icon(icons::Icon::Folder)
+                    .into_item(),
+            );
+        }
+
         // 3. Cloud Agent (if flags enabled)
         if is_any_ai_enabled
             && FeatureFlag::AgentView.is_enabled()
@@ -7160,6 +7231,30 @@ impl Workspace {
         ctx: &mut ViewContext<Self>,
     ) {
         let menu_items = self.unified_new_session_menu_items(ctx);
+        #[cfg(all(feature = "local_fs", feature = "local_tty"))]
+        if FeatureFlag::RemoteWorkspace.is_enabled() {
+            self.remote_hosts = None;
+            ctx.spawn(
+                async {
+                    tokio::task::spawn_blocking(|| {
+                        let path = dirs::home_dir()
+                            .ok_or(std::io::ErrorKind::NotFound)?
+                            .join(".ssh/config");
+                        std::fs::read_to_string(path)
+                            .map(|config| remote_hosts::aliases(&config))
+                            .map_err(|error| error.kind())
+                    })
+                    .await
+                    .unwrap_or(Err(std::io::ErrorKind::Other))
+                },
+                |me, hosts, ctx| {
+                    me.remote_hosts = Some(hosts);
+                    if matches!(me.session_picker, Some(SessionPicker::Remote(_))) {
+                        me.refresh_worktree_sidecar_if_active(ctx);
+                    }
+                },
+            );
+        }
         let menu_height = self.new_session_menu_max_height(anchor, ctx);
         ctx.update_view(&self.new_session_dropdown_menu, |context_menu, view_ctx| {
             // Match the Figma mock width (OptionMenuItem component is 268px).
@@ -10079,6 +10174,9 @@ impl Workspace {
                 .into_item(),
         );
 
+        if warp_core::execution_mode::is_offline_desktop() {
+            return items;
+        }
         items.extend([
             MenuItemFields::new("Join our Slack community")
                 .with_on_select_action(WorkspaceAction::JoinSlack)
@@ -10147,6 +10245,34 @@ impl Workspace {
             NewSessionSidecarSelection::OpenWorktreeRepo { repo_path } => {
                 self.open_worktree_in_repo(repo_path, ctx);
             }
+            NewSessionSidecarSelection::Connect { host, protocol } => {
+                #[cfg(not(target_family = "wasm"))]
+                if protocol == RemoteProtocol::Sftp {
+                    self.open_sftp(host.name(), ctx);
+                    return;
+                }
+                let command = host.command(protocol);
+                self.add_tab_with_pane_layout(
+                    PanesLayout::Template(PaneTemplateType::PaneTemplate {
+                        cwd: PathBuf::new(),
+                        commands: vec![CommandTemplate {
+                            exec: command.clone(),
+                        }],
+                        is_focused: Some(true),
+                        pane_mode: PaneMode::Terminal,
+                        shell: None,
+                    }),
+                    Arc::new(HashMap::new()),
+                    Some(command),
+                    ctx,
+                );
+            }
+            #[cfg(feature = "local_fs")]
+            NewSessionSidecarSelection::EditSshConfig(path) => self.edit_local_config(
+                path,
+                "# Host dev\n#     HostName example.com\n#     User developer\n",
+                ctx,
+            ),
         }
     }
 
@@ -10548,10 +10674,6 @@ impl Workspace {
                 } else {
                     None
                 };
-                log::info!(
-                    "New-session sidecar closed: worktree_active={}, via_select_item={via_select_item}",
-                    self.worktree_sidecar_active
-                );
                 if let Some(selection) = selection {
                     self.execute_new_session_sidecar_selection(selection, ctx);
                 }
@@ -10598,8 +10720,9 @@ impl Workspace {
         }
     }
 
-    fn build_worktree_sidecar_items(
+    fn build_session_picker_items(
         &self,
+        picker: SessionPicker,
         ctx: &AppContext,
     ) -> Vec<MenuItem<NewSessionSidecarSelection>> {
         let search_editor = self.worktree_sidecar_search_editor.clone();
@@ -10636,7 +10759,7 @@ impl Workspace {
                 .with_height(NEW_SESSION_SIDECAR_SEARCH_BOX_HEIGHT)
                 .finish()
             }),
-            Some("Search repos".to_string()),
+            Some("Search".to_string()),
         )
         .with_no_interaction_on_hover()
         .no_highlight_on_hover()
@@ -10645,6 +10768,46 @@ impl Workspace {
         let query = self.worktree_sidecar_search_query.trim().to_lowercase();
         let home = dirs::home_dir().map(|p| p.display().to_string());
         let mut items = vec![search_item];
+        if let SessionPicker::Remote(protocol) = picker {
+            let hosts = self
+                .remote_hosts
+                .as_ref()
+                .and_then(|result| result.as_deref().ok())
+                .unwrap_or_default();
+            for host in remote_hosts::matches(hosts, &self.worktree_sidecar_search_query) {
+                items.push(
+                    MenuItemFields::new(host.name())
+                        .with_on_select_action(NewSessionSidecarSelection::Connect {
+                            host,
+                            protocol,
+                        })
+                        .with_icon(icons::Icon::Terminal)
+                        .into_item(),
+                );
+            }
+            if items.len() == 1 {
+                let label = match &self.remote_hosts {
+                    None => "Loading hosts…",
+                    Some(Err(std::io::ErrorKind::NotFound)) => "No ~/.ssh/config — enter a host",
+                    Some(Err(_)) => "Cannot read ~/.ssh/config",
+                    Some(Ok(_)) => "No matching hosts",
+                };
+                items.push(MenuItemFields::new(label).with_disabled(true).into_item());
+            }
+            #[cfg(feature = "local_fs")]
+            if self.remote_hosts.is_some()
+                && let Some(home) = dirs::home_dir()
+            {
+                items.push(
+                    MenuItemFields::new("Edit ~/.ssh/config")
+                        .with_on_select_action(NewSessionSidecarSelection::EditSshConfig(
+                            home.join(".ssh/config"),
+                        ))
+                        .into_item(),
+                );
+            }
+            return items;
+        }
         items.extend(
             PersistedWorkspace::as_ref(ctx)
                 .workspaces()
@@ -10677,24 +10840,37 @@ impl Workspace {
         items
     }
 
-    fn configure_worktree_new_session_sidecar(
+    fn configure_session_picker(
         &mut self,
+        picker: SessionPicker,
         hovered_index: usize,
         auto_select_first_repo: bool,
         ctx: &mut ViewContext<Self>,
     ) {
-        let items = self.build_worktree_sidecar_items(ctx);
-        let repo_count = items.len().saturating_sub(1);
-        log::info!(
-            "Configuring worktree sidecar: hovered_index={hovered_index}, query={:?}, repo_count={repo_count}",
-            self.worktree_sidecar_search_query
-        );
+        if self.session_picker != Some(picker) {
+            self.clear_worktree_sidecar_state(ctx);
+            self.worktree_sidecar_search_editor
+                .update(ctx, |editor, ctx| {
+                    editor.set_placeholder_text(
+                        match picker {
+                            SessionPicker::Worktree => "Search repos",
+                            SessionPicker::Remote(_) => "Search or enter hostname",
+                        },
+                        ctx,
+                    );
+                });
+        }
+        let items = self.build_session_picker_items(picker, ctx);
         let add_repo_mouse_state = self.new_session_sidecar_add_repo_mouse_state.clone();
 
         self.new_session_sidecar_menu.update(ctx, |menu, view_ctx| {
             menu.set_items(items, view_ctx);
             menu.clear_pinned_header_builder();
             menu.set_content_padding_overrides(Some(0.), None);
+            if picker != SessionPicker::Worktree {
+                menu.clear_pinned_footer_builder();
+                return;
+            }
             menu.set_pinned_footer_builder(move |app| {
                 let appearance = Appearance::as_ref(app);
                 let theme = appearance.theme();
@@ -10747,7 +10923,7 @@ impl Workspace {
             self.reset_worktree_sidecar_repo_selection(ctx);
         }
 
-        self.worktree_sidecar_active = true;
+        self.session_picker = Some(picker);
         self.show_new_session_sidecar = true;
         let sidecar_rect = ctx
             .element_position_by_id_at_last_frame(self.window_id, NEW_SESSION_SIDECAR_POSITION_ID);
@@ -10859,16 +11035,16 @@ impl Workspace {
     }
 
     fn refresh_worktree_sidecar_if_active(&mut self, ctx: &mut ViewContext<Self>) {
-        if !self.worktree_sidecar_active {
+        let Some(picker) = self.session_picker else {
             return;
-        }
+        };
         let Some(hovered_index) = self
             .new_session_dropdown_menu
             .read(ctx, |menu, _| menu.hovered_index())
         else {
             return;
         };
-        self.configure_worktree_new_session_sidecar(hovered_index, true, ctx);
+        self.configure_session_picker(picker, hovered_index, true, ctx);
     }
 
     /// Updates the sidecar menu based on which item is hovered in the main
@@ -10893,13 +11069,17 @@ impl Workspace {
         // Check what the hovered item is by reading its label.
         let hovered_label = self.new_session_dropdown_menu.read(ctx, |menu, _| {
             menu.items().get(hovered_index).and_then(|item| match item {
-                MenuItem::Item(fields) => Some(fields.label().to_string()),
+                MenuItem::Item(fields) => Some((
+                    fields.label().to_string(),
+                    fields.on_select_action().is_none(),
+                )),
                 _ => None,
             })
         });
 
         // Separator or non-labeled item — hide sidecar.
-        let Some(label) = hovered_label else {
+        let Some((label, submenu)) = hovered_label else {
+            self.session_picker = None;
             if self.show_new_session_sidecar {
                 self.show_new_session_sidecar = false;
                 self.new_session_dropdown_menu.update(ctx, |menu, _| {
@@ -10912,23 +11092,24 @@ impl Workspace {
         };
 
         match label.as_str() {
-            "New worktree config" => {
+            "New worktree config" | "SSH Hosts" | "SFTP" if submenu => {
+                let picker = match label.as_str() {
+                    "SSH Hosts" => SessionPicker::Remote(RemoteProtocol::Ssh),
+                    "SFTP" => SessionPicker::Remote(RemoteProtocol::Sftp),
+                    _ => SessionPicker::Worktree,
+                };
                 self.tab_config_action_sidecar_item = None;
                 let auto_select_first_repo = self.new_session_dropdown_menu.read(ctx, |menu, _| {
                     menu.last_selection_source() != Some(MenuSelectionSource::Pointer)
                 });
-                self.configure_worktree_new_session_sidecar(
-                    hovered_index,
-                    auto_select_first_repo,
-                    ctx,
-                );
+                self.configure_session_picker(picker, hovered_index, auto_select_first_repo, ctx);
             }
             // Items that don't get any sidecar.
             "New tab config" => {
                 self.tab_config_action_sidecar_item = None;
                 if self.show_new_session_sidecar {
                     self.show_new_session_sidecar = false;
-                    self.worktree_sidecar_active = false;
+                    self.session_picker = None;
                     self.new_session_dropdown_menu.update(ctx, |menu, _| {
                         menu.set_safe_zone_target(None);
                         menu.set_submenu_being_shown_for_item_index(None);
@@ -10938,7 +11119,7 @@ impl Workspace {
             // All other actionable items get the action sidecar.
             _ => {
                 self.show_new_session_sidecar = false;
-                self.worktree_sidecar_active = false;
+                self.session_picker = None;
                 self.configure_action_sidecar_for_hovered_item(&label, hovered_index, ctx);
             }
         }
@@ -14945,6 +15126,9 @@ impl Workspace {
     }
 
     fn open_require_login_modal(&mut self, variant: AuthViewVariant, ctx: &mut ViewContext<Self>) {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return;
+        }
         self.require_login_modal.update(ctx, |modal, ctx| {
             modal.set_variant(ctx, variant);
         });
@@ -15478,7 +15662,7 @@ impl Workspace {
             }
             SettingsViewEvent::OpenCustomRouterFile(path) => {
                 #[cfg(feature = "local_fs")]
-                self.open_custom_router_file(path, ctx);
+                self.open_config_in_warp(path, ctx);
                 #[cfg(not(feature = "local_fs"))]
                 let _ = path;
             }
@@ -18147,13 +18331,53 @@ impl Workspace {
         });
     }
 
-    /// Opens a custom model router's YAML config file in Warp's own editor.
-    ///
-    /// Unlike most "open file" flows, this always uses the Warp code editor
-    /// rather than honoring the user's external/system editor preference, since
-    /// the button is specifically for editing the router config inside Warp.
     #[cfg(feature = "local_fs")]
-    fn open_custom_router_file(&mut self, path: &Path, ctx: &mut ViewContext<Self>) {
+    fn edit_local_config(
+        &mut self,
+        path: PathBuf,
+        template: &'static str,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        ctx.spawn(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    use std::io::Write;
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    let mut options = std::fs::OpenOptions::new();
+                    options.write(true).create_new(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        options.mode(0o600);
+                    }
+                    match options.open(&path) {
+                        Ok(mut file) => file.write_all(template.as_bytes())?,
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => {}
+                        Err(e) => return Err(e),
+                    }
+                    Ok(path)
+                })
+                .await
+                .map_err(std::io::Error::other)?
+            },
+            |me, result, ctx| match result {
+                Ok(path) => me.open_config_in_warp(&path, ctx),
+                Err(error) => me.toast_stack.update(ctx, |stack, ctx| {
+                    stack.add_persistent_toast(
+                        DismissibleToast::error(format!("Cannot open configuration: {error}")),
+                        ctx,
+                    );
+                }),
+            },
+        );
+    }
+
+    /// Opens a configuration file inside Warp regardless of the external editor preference.
+    #[cfg(feature = "local_fs")]
+    fn open_config_in_warp(&mut self, path: &Path, ctx: &mut ViewContext<Self>) {
         let settings = EditorSettings::as_ref(ctx);
         let target = resolve_file_target_to_open_in_warp(path, settings, None);
         self.open_file_with_target(
@@ -22949,6 +23173,18 @@ impl Workspace {
     ) -> Box<dyn Element> {
         let mut panels_view = Flex::row();
         let mut prev_panel_added = false;
+        #[cfg(not(target_family = "wasm"))]
+        if self.remote_open
+            && let Some(panel) = &self.remote_panel
+            && panel.as_ref(app).on_left()
+        {
+            Self::add_panel_with_separator(
+                &mut panels_view,
+                &mut prev_panel_added,
+                Some(ChildView::new(panel).finish()),
+                app,
+            );
+        }
 
         // Config-driven vertical-tabs-era panels (left side).
         // Hidden for simplified WASM views (notebooks, shared sessions, etc.)
@@ -22998,6 +23234,18 @@ impl Workspace {
         // background fill, so don't paint it again here (see APP-4328).
         panels_view = panels_view.with_child(Shrinkable::new(1.0, terminal_view).finish());
         prev_panel_added = true;
+        #[cfg(not(target_family = "wasm"))]
+        if self.remote_open
+            && let Some(panel) = &self.remote_panel
+            && !panel.as_ref(app).on_left()
+        {
+            Self::add_panel_with_separator(
+                &mut panels_view,
+                &mut prev_panel_added,
+                Some(ChildView::new(panel).finish()),
+                app,
+            );
+        }
 
         if vertical_tabs_active {
             let config = TabSettings::as_ref(app)
@@ -23897,6 +24145,9 @@ impl Workspace {
         entrypoint: AnonymousUserSignupEntrypoint,
         ctx: &mut ViewContext<Self>,
     ) {
+        if warp_core::execution_mode::is_offline_desktop() {
+            return;
+        }
         if self.auth_state.is_user_anonymous().unwrap_or_default() {
             // User has a Firebase anonymous account — use the linking flow.
             AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
@@ -24072,7 +24323,9 @@ impl Workspace {
                 entry_focus: GlobalSearchEntryFocus::Results,
             });
         }
-        if *WarpDriveSettings::as_ref(ctx).enable_warp_drive {
+        if !warp_core::execution_mode::is_offline_desktop()
+            && *WarpDriveSettings::as_ref(ctx).enable_warp_drive
+        {
             views.push(ToolPanelView::WarpDrive);
         }
         views
@@ -24152,6 +24405,19 @@ impl TypedActionView for Workspace {
         use WorkspaceAction::*;
         let window_id = ctx.window_id();
 
+        if warp_core::execution_mode::is_offline_desktop()
+            && matches!(
+                action,
+                Reauth
+                    | SignupAnonymousUser
+                    | SignInAnonymousWebUser
+                    | LogOut
+                    | ShowUpgrade
+                    | OpenWarpDrive
+            )
+        {
+            return;
+        }
         if self.auth_state.is_anonymous_or_logged_out() && action.blocked_for_anonymous_user() {
             AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
                 auth_manager.attempt_login_gated_feature(
@@ -24751,6 +25017,31 @@ impl TypedActionView for Workspace {
             ToggleDebugNetworkStatus => self.toggle_debug_network_status(ctx),
             ToggleShowMemoryStats => self.toggle_show_memory_stats(ctx),
             ToggleResourceCenter => self.toggle_resource_center(ctx),
+            SaveQuickCommand =>
+            {
+                #[cfg(not(target_family = "wasm"))]
+                if FeatureFlag::RemoteWorkspace.is_enabled() {
+                    self.save_quick_command(ctx);
+                }
+            }
+            ToggleRemoteWorkspace =>
+            {
+                #[cfg(not(target_family = "wasm"))]
+                if FeatureFlag::RemoteWorkspace.is_enabled() {
+                    self.toggle_remote(ctx);
+                }
+            }
+            EditQuickCommands =>
+            {
+                #[cfg(feature = "local_fs")]
+                if FeatureFlag::RemoteWorkspace.is_enabled() {
+                    self.edit_local_config(
+                        crate::user_config::workflows_dir().join("quick_commands.yaml"),
+                        include_str!("../../resources/quick_commands.yaml"),
+                        ctx,
+                    );
+                }
+            }
             ToggleUserMenu => self.toggle_user_menu(ctx),
             ToggleKeybindingsPage => self.toggle_keybindings_page(ctx),
             ShowCommandSearch(CommandSearchOptions {

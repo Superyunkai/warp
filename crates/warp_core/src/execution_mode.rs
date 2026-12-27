@@ -1,9 +1,20 @@
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use warpui_core::{Entity, ModelContext, SingletonEntity};
 
 // Global execution mode, for logic that runs outside the UI framework.
 static GLOBAL_EXECUTION_MODE: OnceLock<ExecutionMode> = OnceLock::new();
+static OFFLINE_DESKTOP: AtomicBool = AtomicBool::new(false);
+
+/// Select local-only services before initializing desktop models and network clients.
+pub fn enable_offline_desktop() {
+    OFFLINE_DESKTOP.store(true, Ordering::Release);
+}
+
+pub fn is_offline_desktop() -> bool {
+    OFFLINE_DESKTOP.load(Ordering::Acquire)
+}
 
 /// Execution mode that Warp is running under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +117,7 @@ impl AppExecutionMode {
     /// Whether the app can sync user preferences to the cloud. This does not gate
     /// modifying preferences locally.
     pub fn can_sync_preferences(&self) -> bool {
-        self.is_app()
+        self.is_app() && !is_offline_desktop()
     }
 
     /// Whether the app can save and restore sessions.
@@ -116,25 +127,25 @@ impl AppExecutionMode {
 
     /// Whether the app can *automatically* update. This does not prevent manual updates.
     pub fn can_autoupdate(&self) -> bool {
-        self.is_app() && cfg!(not(target_family = "wasm"))
+        self.is_app() && !is_offline_desktop() && cfg!(not(target_family = "wasm"))
     }
 
     /// Whether the app can automatically start MCP servers from the previous session.
     pub fn can_autostart_mcp_servers(&self) -> bool {
-        self.is_app()
+        self.is_app() && !is_offline_desktop()
     }
 
     /// Whether the app can show interactive onboarding UIs (e.g. the onboarding
     /// callout tutorial). Onboarding requires a user to interact with it, so it
     /// is disabled in headless modes like SDK/CLI.
     pub fn can_show_onboarding(&self) -> bool {
-        self.is_app()
+        self.is_app() && !is_offline_desktop()
     }
 
     /// Whether the app can sync agent conversations (tasks and cloud conversation metadata).
     /// In CLI mode, we don't need this data since there's no user viewing it.
     pub fn can_fetch_agent_runs_for_management(&self) -> bool {
-        self.is_app()
+        self.is_app() && !is_offline_desktop()
     }
 
     /// Whether telemetry should be sent synchronously at shutdown.

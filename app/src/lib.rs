@@ -887,7 +887,11 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
 
-    let api_key = args.api_key().cloned();
+    let api_key = if cfg!(target_family = "wasm") {
+        args.api_key().cloned()
+    } else {
+        None
+    };
     run_internal(LaunchMode::App {
         args: args.into_app_args(),
         api_key,
@@ -1108,6 +1112,11 @@ fn run_internal(mut launch_mode: LaunchMode) -> Result<()> {
     // The `run` function already initializes feature flags, but ensure they're initialized here
     // for other entrypoints.
     features::init_feature_flags();
+    #[cfg(not(target_family = "wasm"))]
+    if matches!(launch_mode, LaunchMode::App { .. }) {
+        warp_core::execution_mode::enable_offline_desktop();
+        features::configure_offline_desktop();
+    }
 
     #[cfg(feature = "crash_reporting")]
     if launch_mode.needs_crash_reporting() {
@@ -2119,7 +2128,7 @@ pub(crate) fn initialize_app(
                 crash_recovery.on_frame_drawn(window_id, ctx);
             });
         })
-    } else {
+    } else if !warp_core::execution_mode::is_offline_desktop() {
         // If the app was opened while logged out, record an event for measuring new users.
         // This is sent immediately in case they quit the app on the signup screen.
         send_telemetry_sync_from_app_ctx!(TelemetryEvent::LoggedOutStartup, ctx);
